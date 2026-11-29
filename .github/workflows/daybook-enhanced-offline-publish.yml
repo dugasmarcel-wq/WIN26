@@ -1,0 +1,152 @@
+name: Verify and publish offline-signed Daybook Enhanced
+on:
+  push:
+    branches: [daybook-1-13-enhanced]
+    paths: [daybook/enhanced/offline-release.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: daybook-enhanced-offline-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/daybook-1-13-enhanced'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CERT: 2f47b69cbbd2b5f24dcac7b330c630136fc2c1d48430de824c6a86019c7c381c
+      PKG: com.marcel.daybookenhanced.permanent
+      PREFIX: daybook-enhanced-permanent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Reconstruct exact signed public APKs from tested inputs
+        run: |
+          set -euo pipefail
+          meta=daybook/enhanced/offline-release.json
+          read -r run version name < <(python3 -c 'import json,re; d=json.load(open("daybook/enhanced/offline-release.json")); assert type(d["runId"]) is int and type(d["versionCode"]) is int and d["versionCode"]>15; assert re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}",d["versionName"]); print(d["runId"],d["versionCode"],d["versionName"])')
+          gh run view "$run" --json conclusion,headBranch,workflowName --jq 'select(.conclusion=="success" and .headBranch=="daybook-1-13-enhanced" and .workflowName=="Daybook Enhanced verified release") | .conclusion' | grep -x success
+          gh run download "$run" -n enhanced-offline-signing-permanent -D "$RUNNER_TEMP/inputs"
+          mkdir -p daybook/build/tests release
+          python3 - "$RUNNER_TEMP/inputs" <<'PY'
+          import pathlib,hashlib,json,sys,base64,zlib
+          d=json.load(open('daybook/enhanced/offline-release.json'))
+          p=pathlib.Path(sys.argv[1]); sha=lambda b:hashlib.sha256(b).hexdigest()
+          dest={'app':pathlib.Path('daybook/build/tests/app.apk'),'test':pathlib.Path('daybook/build/tests/test.apk'),'predecessor':pathlib.Path('daybook/build/tests/predecessor.apk')}
+          for label, target in dest.items():
+              a=(p/(label+'.apk')).read_bytes(); m=d['files'][label]
+              assert sha(a)==m['inputSha256']
+              ops=json.loads(zlib.decompress(base64.b64decode(m['delta'])))
+              b=b''.join(a[o[0]:o[1]] if isinstance(o,list) else base64.b64decode(o) for o in ops)
+              assert sha(b)==m['signedSha256']
+              target.write_bytes(b)
+          PY
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          verify() {
+            "$bt/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$1" > "$2"
+            grep -F 'Number of signers: 1' "$2"
+            test "$(grep 'certificate SHA-256 digest:' "$2" | awk '{print $NF}' | sort -u)" = "$CERT"
+          }
+          for label in app test predecessor; do verify "daybook/build/tests/$label.apk" "release/$label-signing.txt"; done
+          "$bt/aapt" dump badging daybook/build/tests/app.apk > release/package.txt
+          grep -F "package: name='$PKG' versionCode='$version' versionName='$name'" release/package.txt
+          "$bt/aapt" dump badging daybook/build/tests/test.apk | grep -F "package: name='$PKG.test'"
+          pred="$PWD/daybook/build/tests/predecessor.apk"
+          if gh release view "$PREFIX-channel" >/dev/null 2>&1; then
+            gh release download "$PREFIX-channel" -p daybook-enhanced-update.json -O "$RUNNER_TEMP/prior.json"
+            old=$(python3 -c 'import os,json,sys; d=json.load(open(sys.argv[1])); assert d["packageName"]==os.environ["PKG"] and d["certificateSha256"]==os.environ["CERT"] and d["versionCode"]<int(sys.argv[2]); print(d["versionCode"])' "$RUNNER_TEMP/prior.json" "$version")
+            gh release download "$PREFIX-v$old" -p "Daybook-Enhanced-$old.apk" -O "$RUNNER_TEMP/prior.apk"
+            python3 -c 'import hashlib,json,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()==json.load(open(sys.argv[2]))["sha256"]' "$RUNNER_TEMP/prior.apk" "$RUNNER_TEMP/prior.json"
+            pred="$RUNNER_TEMP/prior.apk"
+            verify "$pred" release/predecessor-signing.txt
+          fi
+          "$bt/aapt" dump badging "$pred" | grep -F "package: name='$PKG'"
+          cp "$RUNNER_TEMP/inputs/run_signed.sh" daybook/build/tests/run_signed.sh
+          # The script uses paths relative to its parent; move into daybook/test.
+          mkdir -p daybook/test
+          cp daybook/build/tests/run_signed.sh daybook/test/run_signed.sh
+          cp daybook/build/tests/app.apk "release/Daybook-Enhanced-$version.apk"
+          echo "DAYBOOK_PREDECESSOR_APK=$pred" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash daybook/test/run_signed.sh
+      - name: Validate exact tested signed APK and prepare release manifest
+        run: |
+          set -euo pipefail
+          cmp daybook/build/tests/app.apk "release/Daybook-Enhanced-$VERSION.apk"
+          grep -q UPGRADE_PRESERVED daybook/build/tests/upgrade-verify.txt
+          grep -q DAYBOOK_TESTS_PASSED daybook/build/tests/result.txt
+          cp daybook/build/tests/{upgrade-seed.txt,upgrade-verify.txt,result.txt} release/
+          python3 - <<'PY'
+          import json,hashlib,os,pathlib
+          v=int(os.environ['VERSION']); p=pathlib.Path(f'release/Daybook-Enhanced-{v}.apk')
+          d={'packageName':os.environ['PKG'],'versionCode':v,'versionName':os.environ['VERSION_NAME'],'certificateSha256':os.environ['CERT'],'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'apkUrl':f"https://github.com/dugasmarcel-wq/WIN26/releases/download/{os.environ['PREFIX']}-v{v}/{p.name}"}
+          pathlib.Path('release/daybook-enhanced-update.json').write_text(json.dumps(d,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-verified-release
+          path: release/
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CERT: 2f47b69cbbd2b5f24dcac7b330c630136fc2c1d48430de824c6a86019c7c381c
+      PKG: com.marcel.daybookenhanced.permanent
+      PREFIX: daybook-enhanced-permanent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline-verified-release
+          path: release
+      - name: Publish only verified Enhanced APK and its independent channel
+        run: |
+          set -euo pipefail
+          read -r version name < <(python3 -c 'import json; d=json.load(open("release/daybook-enhanced-update.json")); print(d["versionCode"],d["versionName"])')
+          apk="release/Daybook-Enhanced-$version.apk"
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$bt/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$apk" > "$RUNNER_TEMP/cert.txt"
+          grep -F 'Number of signers: 1' "$RUNNER_TEMP/cert.txt"
+          test "$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/cert.txt" | awk '{print $NF}' | sort -u)" = "$CERT"
+          "$bt/aapt" dump badging "$apk" | grep -F "package: name='$PKG' versionCode='$version' versionName='$name'"
+          python3 - "$apk" <<'PY'
+          import hashlib,sys,json,os
+          d=json.load(open('release/daybook-enhanced-update.json'))
+          assert d['packageName']==os.environ['PKG'] and d['certificateSha256']==os.environ['CERT']
+          assert d['sha256']==hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()
+          PY
+          grep -q UPGRADE_PRESERVED release/upgrade-verify.txt
+          grep -q DAYBOOK_TESTS_PASSED release/result.txt
+          feed="$PREFIX-channel"
+          tag="$PREFIX-v$version"
+          if gh release view "$feed" >/dev/null 2>&1; then
+            gh release download "$feed" -p daybook-enhanced-update.json -O "$RUNNER_TEMP/prior.json"
+            python3 - "$version" <<'PY'
+          import json,sys,os
+          d=json.load(open(os.environ['RUNNER_TEMP']+'/prior.json'))
+          assert d['packageName']==os.environ['PKG'] and d['certificateSha256']==os.environ['CERT'] and d['versionCode']<int(sys.argv[1])
+          PY
+          fi
+          gh release create "$tag" "$apk" release/app-signing.txt release/package.txt release/result.txt release/upgrade-verify.txt release/daybook-enhanced-update.json --target "$GITHUB_SHA" --latest=false --title "Daybook Enhanced $name" --notes "Permanent signer; exact signed APK passed API 35 regression and in-place upgrade tests."
+          if gh release view "$feed" >/dev/null 2>&1; then
+            gh release upload "$feed" release/daybook-enhanced-update.json --clobber
+          else
+            gh release create "$feed" release/daybook-enhanced-update.json --target "$GITHUB_SHA" --latest=false --title "Daybook Enhanced permanent update channel" --notes "Only the Enhanced permanent update manifest belongs here."
+          fi
