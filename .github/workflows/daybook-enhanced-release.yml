@@ -1,0 +1,230 @@
+name: Daybook Enhanced verified release
+on:
+  push:
+    branches: [daybook-1-13-enhanced]
+    paths:
+      - daybook/enhanced/release-version.json
+      - daybook/enhanced/prepare_release.py
+      - .github/workflows/daybook-enhanced-release.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: daybook-enhanced-release
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/daybook-1-13-enhanced'
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      version: ${{ steps.plan.outputs.version }}
+      name: ${{ steps.plan.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          c=json.load(open('daybook/enhanced/release-version.json'))
+          assert c['mode'] in ('candidate','release')
+          assert c['channel'] in ('existing','permanent')
+          assert type(c['versionCode']) is int and 15<c['versionCode']<=2100000000
+          assert re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}',c['versionName'])
+          channels=['existing','permanent'] if c['mode']=='candidate' else [c['channel']]
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              print('mode='+c['mode'],file=out)
+              print('matrix='+json.dumps({'channel':channels}),file=out)
+              print('version='+str(c['versionCode']),file=out)
+              print('name='+c['versionName'],file=out)
+          PY
+  build-test:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    environment: daybook-enhanced-${{ needs.plan.outputs.mode == 'release' && matrix.channel || 'candidate' }}
+    env:
+      CHANNEL: ${{ matrix.channel }}
+      MODE: ${{ needs.plan.outputs.mode }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      VERSION_NAME: ${{ needs.plan.outputs.name }}
+      PREFIX: daybook-enhanced-${{ matrix.channel }}
+      PACKAGE: ${{ matrix.channel == 'existing' && 'com.marcel.daybookenhanced' || 'com.marcel.daybookenhanced.permanent' }}
+      EXPECTED_CERT: ${{ matrix.channel == 'existing' && '677736f66cd4f3ae0342cffcfd5946bc083286dab6c65ca8f964004d7ddc40fa' || '2f47b69cbbd2b5f24dcac7b330c630136fc2c1d48430de824c6a86019c7c381c' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Reproduce Enhanced foundation and apply updater
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors https://github.com/dugasmarcel-wq/WIN26/releases/download/win26-update-100141/Dayboox-14.apk -o "$RUNNER_TEMP/base.apk"
+          python3 daybook/enhanced/prepare.py "$RUNNER_TEMP/base.apk" daybook/assets
+          python3 daybook/enhanced/prepare_frontend.py daybook/assets
+          python3 daybook/enhanced/prepare_native.py daybook
+          python3 daybook/enhanced/prepare_release.py daybook "$CHANNEL"
+          for f in daybook/assets/*.js; do node --check "$f"; done
+          # Synthetic older version is used only for the first release/candidate test.
+          cp daybook/AndroidManifest.xml "$RUNNER_TEMP/current-manifest.xml"
+          sed -i "s/android:versionCode=\"$VERSION\"/android:versionCode=\"$((VERSION-1))\"/" daybook/AndroidManifest.xml
+          bash daybook/build.sh
+          cp daybook/build/Daybook-unsigned.apk "$RUNNER_TEMP/predecessor-unsigned.apk"
+          cp "$RUNNER_TEMP/current-manifest.xml" daybook/AndroidManifest.xml
+          bash daybook/build.sh
+      - name: Sign exact APK, verify certificate, prepare signed instrumentation
+        env:
+          KEYSTORE_B64: ${{ secrets.DAYBOOK_KEYSTORE_B64 }}
+          DAYBOOK_STORE_PASSWORD: ${{ secrets.DAYBOOK_STORE_PASSWORD }}
+          DAYBOOK_KEY_PASSWORD: ${{ secrets.DAYBOOK_KEY_PASSWORD }}
+          DAYBOOK_ALIAS: ${{ secrets.DAYBOOK_KEY_ALIAS }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          export DAYBOOK_KEYSTORE="$RUNNER_TEMP/daybook-signing.p12"
+          trap 'rm -f "$DAYBOOK_KEYSTORE"' EXIT
+          if [[ "$MODE" == candidate ]]; then
+            export DAYBOOK_ALIAS=ephemeral DAYBOOK_STORE_PASSWORD=android DAYBOOK_KEY_PASSWORD=android
+            keytool -genkeypair -storetype PKCS12 -keystore "$DAYBOOK_KEYSTORE" -alias "$DAYBOOK_ALIAS" -keyalg RSA -keysize 2048 -validity 2 -storepass:env DAYBOOK_STORE_PASSWORD -dname "CN=CI candidate only"
+          else
+            test -n "$KEYSTORE_B64" && test -n "$DAYBOOK_ALIAS" && test -n "$DAYBOOK_STORE_PASSWORD" && test -n "$DAYBOOK_KEY_PASSWORD"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$DAYBOOK_KEYSTORE"
+          fi
+          unset KEYSTORE_B64
+          mkdir -p "$RUNNER_TEMP/release"
+          export DAYBOOK_SIGNED_APK="$RUNNER_TEMP/release/Daybook-Enhanced-$VERSION.apk"
+          sign() {
+            "$bt/apksigner" sign --ks "$DAYBOOK_KEYSTORE" --ks-key-alias "$DAYBOOK_ALIAS" --ks-pass env:DAYBOOK_STORE_PASSWORD --key-pass env:DAYBOOK_KEY_PASSWORD --out "$2" "$1"
+          }
+          sign daybook/build/Daybook-unsigned.apk "$DAYBOOK_SIGNED_APK"
+          "$bt/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$DAYBOOK_SIGNED_APK" | tee "$RUNNER_TEMP/release/signing.txt"
+          grep -F 'Number of signers: 1' "$RUNNER_TEMP/release/signing.txt"
+          cert=$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/release/signing.txt" | awk '{print $NF}' | sort -u)
+          [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$MODE" == release ]]; then test "$cert" = "$EXPECTED_CERT"; fi
+          "$bt/aapt" dump badging "$DAYBOOK_SIGNED_APK" | tee "$RUNNER_TEMP/release/package.txt"
+          grep -F "package: name='$PACKAGE' versionCode='$VERSION' versionName='$VERSION_NAME'" "$RUNNER_TEMP/release/package.txt"
+          export DAYBOOK_PREDECESSOR_APK="$RUNNER_TEMP/predecessor.apk"
+          if [[ "$MODE" == release ]] && gh release view "$PREFIX-channel" >/dev/null 2>&1; then
+            # Test the real previous published APK when the channel exists.
+            gh release download "$PREFIX-channel" -p daybook-enhanced-update.json -O "$RUNNER_TEMP/previous.json"
+            old=$(python3 -c 'import json,os,sys; d=json.load(open(sys.argv[1])); assert d["packageName"]==os.environ["PACKAGE"]; v=d["versionCode"]; assert type(v) is int and 15<v<int(os.environ["VERSION"]); print(v)' "$RUNNER_TEMP/previous.json")
+            gh release download "$PREFIX-v$old" -p "Daybook-Enhanced-$old.apk" -O "$DAYBOOK_PREDECESSOR_APK"
+            python3 -c 'import hashlib,json,sys; assert hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()==json.load(open(sys.argv[2]))["sha256"]' "$DAYBOOK_PREDECESSOR_APK" "$RUNNER_TEMP/previous.json"
+            "$bt/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$DAYBOOK_PREDECESSOR_APK" > "$RUNNER_TEMP/previous-signing.txt"
+            test "$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/previous-signing.txt" | awk '{print $NF}' | sort -u)" = "$cert"
+            "$bt/aapt" dump badging "$DAYBOOK_PREDECESSOR_APK" > "$RUNNER_TEMP/previous-package.txt"
+            grep -F "package: name='$PACKAGE' versionCode='$old'" "$RUNNER_TEMP/previous-package.txt"
+          else
+            sign "$RUNNER_TEMP/predecessor-unsigned.apk" "$DAYBOOK_PREDECESSOR_APK"
+          fi
+          "$bt/apksigner" verify --min-sdk-version 28 "$DAYBOOK_PREDECESSOR_APK"
+          bash daybook/test/run.sh
+          echo "DAYBOOK_PREDECESSOR_APK=$DAYBOOK_PREDECESSOR_APK" >> "$GITHUB_ENV"
+          echo "DAYBOOK_SIGNED_APK=$DAYBOOK_SIGNED_APK" >> "$GITHUB_ENV"
+          export CERT="$cert"
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          env=os.environ
+          p=pathlib.Path(env['DAYBOOK_SIGNED_APK'])
+          meta={'packageName':env['PACKAGE'],'versionCode':int(env['VERSION']),
+                'versionName':env['VERSION_NAME'],'certificateSha256':env['CERT'],
+                'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),
+                'apkUrl':f"https://github.com/dugasmarcel-wq/WIN26/releases/download/{env['PREFIX']}-v{env['VERSION']}/{p.name}"}
+          (p.parent/'daybook-enhanced-update.json').write_text(json.dumps(meta,indent=2)+'\n')
+          PY
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash daybook/test/run_signed.sh
+      - name: Verify tested APK is byte-identical to release
+        run: |
+          set -euo pipefail
+          cmp "$DAYBOOK_SIGNED_APK" daybook/build/tests/app.apk
+          grep -q UPGRADE_PRESERVED daybook/build/tests/upgrade-verify.txt
+          grep -q DAYBOOK_TESTS_PASSED daybook/build/tests/result.txt
+          cp daybook/build/tests/{upgrade-seed.txt,upgrade-verify.txt,result.txt} "$RUNNER_TEMP/release/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: enhanced-release-test-${{ matrix.channel }}
+          path: |
+            daybook/build/tests/*.txt
+            ${{ runner.temp }}/release/signing.txt
+            ${{ runner.temp }}/release/package.txt
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.mode == 'release'
+        with:
+          name: enhanced-verified-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+  publish:
+    needs: [plan, build-test]
+    if: needs.plan.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: enhanced-verified-release
+          path: release
+      - name: Verify and publish dedicated release, then update channel manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r channel version versionName < <(python3 -c 'import json; c=json.load(open("daybook/enhanced/release-version.json")); print(c["channel"],c["versionCode"],c["versionName"])')
+          prefix="daybook-enhanced-$channel"
+          tag="$prefix-v$version"
+          feed="$prefix-channel"
+          apk="release/Daybook-Enhanced-$version.apk"
+          if [[ "$channel" == existing ]]; then
+            pkg=com.marcel.daybookenhanced
+            cert=677736f66cd4f3ae0342cffcfd5946bc083286dab6c65ca8f964004d7ddc40fa
+          else
+            test "$channel" = permanent
+            pkg=com.marcel.daybookenhanced.permanent
+            cert=2f47b69cbbd2b5f24dcac7b330c630136fc2c1d48430de824c6a86019c7c381c
+          fi
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$bt/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$apk" > "$RUNNER_TEMP/cert.txt"
+          grep -F 'Number of signers: 1' "$RUNNER_TEMP/cert.txt"
+          test "$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/cert.txt" | awk '{print $NF}' | sort -u)" = "$cert"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/package.txt"
+          grep -F "package: name='$pkg' versionCode='$version' versionName='$versionName'" "$RUNNER_TEMP/package.txt"
+          python3 - "$apk" "$pkg" "$version" "$cert" <<'PY'
+          import hashlib,json,sys
+          apk,pkg,version,cert=sys.argv[1:]
+          m=json.load(open('release/daybook-enhanced-update.json'))
+          assert m['packageName']==pkg and m['versionCode']==int(version) and m['certificateSha256']==cert
+          assert m['sha256']==hashlib.sha256(open(apk,'rb').read()).hexdigest()
+          PY
+          grep -q UPGRADE_PRESERVED release/upgrade-verify.txt
+          grep -q DAYBOOK_TESTS_PASSED release/result.txt
+          if gh release view "$feed" >/dev/null 2>&1; then
+            gh release download "$feed" -p daybook-enhanced-update.json -O "$RUNNER_TEMP/prior-feed.json"
+            python3 - "$RUNNER_TEMP/prior-feed.json" "$pkg" "$version" "$cert" <<'PY'
+          import json,sys
+          p,pkg,version,cert=sys.argv[1:]
+          d=json.load(open(p)); assert d['packageName']==pkg and d['certificateSha256']==cert and d['versionCode']<int(version)
+          PY
+          else
+            gh release create "$feed" --target "$GITHUB_SHA" --latest=false --title "Daybook Enhanced $channel update channel" --notes "Dedicated Enhanced update manifest. Do not replace the tag or publish other packages here."
+          fi
+          # Never overwrite a versioned APK or touch the original application releases.
+          gh release create "$tag" "$apk" release/signing.txt release/package.txt release/result.txt release/upgrade-verify.txt release/daybook-enhanced-update.json --target "$GITHUB_SHA" --latest=false --title "Daybook Enhanced $versionName ($channel)" --notes "Signed and verified. Android API 35 regression and in-place upgrade tests passed."
+          gh release upload "$feed" release/daybook-enhanced-update.json --clobber
