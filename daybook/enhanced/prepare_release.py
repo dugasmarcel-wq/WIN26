@@ -33,7 +33,7 @@ change(manifest, '  <uses-permission android:name="android.permission.INTERNET"/
        '  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>')
 if channel == "permanent":
     # Distinct application and provider authority: never uninstall the 1.14 app.
-    change(manifest, 'android:label="Daybook Enhanced"', 'android:label="Daybook Enhanced Permanent"')
+    change(manifest, '<application android:label="Daybook Enhanced"', '<application android:label="Daybook Enhanced Permanent"')
 
 main = src / "Main.java"
 change(main, "BackupStore.request(this);BackupStore.schedule(this);",
