@@ -34,17 +34,34 @@ jobs:
           gh run download "$run" -n enhanced-offline-signing-permanent -D "$RUNNER_TEMP/inputs"
           mkdir -p daybook/build/tests release
           python3 - "$RUNNER_TEMP/inputs" <<'PY'
-          import pathlib,hashlib,json,sys,base64,zlib
+          import pathlib,hashlib,json,sys,base64,zlib,struct,io
           d=json.load(open('daybook/enhanced/offline-release.json'))
           p=pathlib.Path(sys.argv[1]); sha=lambda b:hashlib.sha256(b).hexdigest()
           dest={'app':pathlib.Path('daybook/build/tests/app.apk'),'test':pathlib.Path('daybook/build/tests/test.apk'),'predecessor':pathlib.Path('daybook/build/tests/predecessor.apk')}
+          stream=io.BytesIO(zlib.decompress(base64.b64decode(d['bundle']))) if 'bundle' in d else None
           for label, target in dest.items():
               a=(p/(label+'.apk')).read_bytes(); m=d['files'][label]
               assert sha(a)==m['inputSha256']
-              ops=json.loads(zlib.decompress(base64.b64decode(m['delta'])))
-              b=b''.join(a[o[0]:o[1]] if isinstance(o,list) else base64.b64decode(o) for o in ops)
+              if stream is None:
+                  ops=json.loads(zlib.decompress(base64.b64decode(m['delta'])))
+                  b=b''.join(a[o[0]:o[1]] if isinstance(o,list) else base64.b64decode(o) for o in ops)
+              else:
+                  parts=[]
+                  for _ in range(struct.unpack('<I',stream.read(4))[0]):
+                      kind=stream.read(1)
+                      if kind==b'\x00':
+                          start,end=struct.unpack('<II',stream.read(8))
+                          assert 0<=start<=end<=len(a)
+                          parts.append(a[start:end])
+                      else:
+                          assert kind==b'\x01'
+                          n=struct.unpack('<I',stream.read(4))[0]
+                          piece=stream.read(n); assert len(piece)==n
+                          parts.append(piece)
+                  b=b''.join(parts)
               assert sha(b)==m['signedSha256']
               target.write_bytes(b)
+          if stream is not None: assert not stream.read(1)
           PY
           bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           verify() {
