@@ -164,6 +164,22 @@ jobs:
             ${{ runner.temp }}/release/signing.txt
             ${{ runner.temp }}/release/package.txt
           if-no-files-found: ignore
+      - name: Export exact tested unsigned inputs for offline permanent signing
+        if: needs.plan.outputs.mode == 'candidate'
+        run: |
+          mkdir -p "$RUNNER_TEMP/offline"
+          cp daybook/build/Daybook-unsigned.apk "$RUNNER_TEMP/offline/app.apk"
+          cp daybook/build/tests/unsigned.apk "$RUNNER_TEMP/offline/test.apk"
+          cp "$RUNNER_TEMP/predecessor-unsigned.apk" "$RUNNER_TEMP/offline/predecessor.apk"
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          cp "$bt/lib/apksigner.jar" "$RUNNER_TEMP/offline/"
+          cp daybook/test/run_signed.sh "$RUNNER_TEMP/offline/"
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.mode == 'candidate'
+        with:
+          name: enhanced-offline-signing-${{ matrix.channel }}
+          path: ${{ runner.temp }}/offline/
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: needs.plan.outputs.mode == 'release'
         with:
