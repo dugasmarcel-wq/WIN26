@@ -188,3 +188,6 @@ for name in ("run.sh","AndroidManifest.xml"):
     p=root/"test"/name
     s=p.read_text().replace("test/Smoke.java","test/EnhancedSmoke.java").replace("com.marcel.daybookenhanced.Smoke","com.marcel.daybookenhanced.EnhancedSmoke")
     p.write_text(s)
+
+change("Main.java", "web.getSettings().setJavaScriptEnabled(true);",
+       "web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);")
