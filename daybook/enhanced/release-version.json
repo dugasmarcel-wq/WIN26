@@ -1,6 +1,6 @@
 {
   "mode": "candidate",
-  "channel": "existing",
-  "versionCode": 16,
-  "versionName": "1.15"
+  "channel": "permanent",
+  "versionCode": 17,
+  "versionName": "1.16"
 }
