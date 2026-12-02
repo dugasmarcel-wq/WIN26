@@ -37,6 +37,17 @@ p=assets/"enhanced.js"
 p.write_text(p.read_text()+r'''
 (function(){
  const originalSettings=settings;
+ const themeKey = 'daybook.appearance';
+ const root = document.documentElement;
+ function applyTheme(theme) {
+   root.classList.toggle('console-theme', theme === 'console');
+ }
+ try {
+   applyTheme(localStorage.getItem(themeKey));
+ } catch (error) {
+   applyTheme('regular');
+ }
+
  function editTargets(kind){
    const initial=state.today;
    modal(kind==='schedule'?'Weekday and weekend targets':'Individual date targets',
@@ -66,6 +77,20 @@ p.write_text(p.read_text()+r'''
      setting('Automatic backups',esc(desc),'Backup now','autoNow')+
      setting('External backup folder','Choose a folder outside this app so backups can survive uninstall.','Choose','autoFolder')+
      setting('Latest automatic backup','Restore the most recent private snapshot.','Restore','autoRestore'));
+   screen.querySelector('.settings-list').insertAdjacentHTML('afterbegin',
+     '<div class="card setting"><label for="appearance">Appearance</label>'+
+     '<select id="appearance"><option value="regular">Regular</option>'+
+     '<option value="console">Console</option></select></div>');
+   const appearance = $('#appearance');
+   appearance.value = root.classList.contains('console-theme') ? 'console' : 'regular';
+   appearance.onchange = () => {
+     applyTheme(appearance.value);
+     try {
+       localStorage.setItem(themeKey, appearance.value);
+     } catch (error) {
+       msg('Appearance could not be saved.');
+     }
+   };
    $('#editTargets').onclick=()=>editTargets('schedule');$('#dateTargets').onclick=()=>editTargets('date');
    $('#autoNow').onclick=()=>{api('autoBackupNow');msg('Backup requested. Check Settings for the last successful backup.');};
    $('#autoFolder').onclick=()=>api('autoBackupFolder');$('#autoRestore').onclick=()=>api('autoBackupRestore');
