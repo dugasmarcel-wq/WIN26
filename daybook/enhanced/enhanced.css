@@ -16,3 +16,62 @@
 .duration-tick.right {right:2px;top:50%;transform:translateY(-50%)}
 .review-row {display:flex;justify-content:space-between;align-items:center;padding:.35rem 0;border-bottom:1px solid #ddd8cc;color:var(--accent,inherit)}
 #reviewBody section {margin:.6rem 0}
+
+#appearance {width:auto}
+
+:root.console-theme {
+  color-scheme:dark;
+  --paper:#000;
+  --panel:#08120b;
+  --ink:#9dffad;
+  --muted:#83b68e;
+  --green:#65f78b;
+  --line:#327247;
+  --rust:#ff9a86;
+}
+.console-theme :is(body, h1, h2, header b, textarea, #ntitle, .summary strong) {
+  font-family:monospace;
+}
+.console-theme :is(.summary, nav .active, .duration-dial, .duration-label, .history div, #status:not(:empty)) {
+  background:var(--panel);
+  color:var(--ink);
+  border-color:var(--line);
+}
+.console-theme :is(.primary, .chips .chosen, .bubble.on:before, .goal-check[aria-pressed=true] .orb) {
+  background:var(--green);
+  color:var(--paper);
+}
+.console-theme :is(input, textarea, select, fieldset, .empty, .review-row) {
+  border-color:var(--line);
+}
+.console-theme :is(.long, .weekly, .daily, [data-color-key]) {
+  --accent:var(--green) !important;
+  --tint:var(--panel) !important;
+}
+.console-theme .find-grid .has-journal {
+  background:#252012;
+  border-color:#916d30;
+  color:#ffd681;
+}
+.console-theme .history .no {color:var(--rust)}
+.console-theme .track {background:var(--line)}
+.console-theme :is(.tracker-score, .cal-modes [aria-pressed=true], .cal-today, .editor-head #back, .notebook-tabs, .habit-symbol.neutral) {
+  background:var(--panel);
+  color:var(--ink);
+}
+.console-theme :is(.account-day.full, .account-legend .full, .habit-symbol.full) {
+  background:#123820;
+  color:var(--ink);
+}
+.console-theme :is(.account-day.partial, .account-legend .partial) {
+  background:#392c12;
+  color:#ffd681;
+}
+.console-theme :is(.account-day.missed, .account-legend .missed, .habit-symbol.miss) {
+  background:#391a17;
+  color:var(--rust);
+}
+.console-theme :is(.account-day.pending, .account-legend .pending) {
+  background:#14272a;
+}
+.console-theme :is(.status-miss, .sheet-delete) {color:var(--rust)}
