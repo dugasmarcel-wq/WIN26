@@ -191,3 +191,18 @@ for name in ("run.sh","AndroidManifest.xml"):
 
 change("Main.java", "web.getSettings().setJavaScriptEnabled(true);",
        "web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);")
+
+change("Main.java", 'case "note":res=journal.note(a.getString("id"));break;', r'''case "learningModules":{
+                    String subject=a.getString("subject");
+                    JSONArray modules=new JSONArray();
+                    if(java.util.Arrays.asList(Investment.AREAS).contains(subject)){
+                        for(JSONObject row:GoalBook.items(journal.rows("SELECT id,body FROM notes WHERE id LIKE ? ORDER BY changed DESC", "module-data-learning-"+subject+"-%"))){
+                            try {
+                                JSONObject module=new JSONObject(row.getString("body"));
+                                if(module.optInt("version")==1)modules.put(module.put("id",row.getString("id")));
+                            } catch (JSONException ignored) {}
+                        }
+                    }
+                    res=modules;break;
+                }
+                case "note":res=journal.note(a.getString("id"));break;''')
