@@ -75,3 +75,31 @@
   background:#14272a;
 }
 .console-theme :is(.status-miss, .sheet-delete) {color:var(--rust)}
+
+/* Dashboard, completion calendar, and Learning */
+.goal-group .bubbles {grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:5px}
+.goal-group .goal-check {flex-direction:row;justify-content:flex-start;text-align:left;padding-inline:4px}
+.goal-group .orb {width:29px;height:29px;flex:0 0 29px;font-size:16px}
+.goal-group .goal-history {min-height:0}
+.completion-summary {display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 14px}
+.completion-summary span {flex-basis:100%}
+.active-stopwatch {display:flex;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line)}
+.active-stopwatch span {margin-right:auto;font-variant-numeric:tabular-nums}
+.gym-days {margin-top:12px;border:1px solid var(--line);border-radius:8px}
+.gym-days label {margin:5px 0}
+.account-grid .account-day {min-height:58px;padding:3px 0;gap:2px}
+.day-score,.day-effort {font-size:10px;line-height:1.1}
+.notes-calendar :is(.account-marks,.account-legend,.account-key,.calendar-footer small),
+.account-calendar:not(.notes-calendar) .account-extras {display:none}
+.learning-tabs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.learning-tabs button[aria-pressed=true],.match-grid button[aria-pressed=true] {background:var(--tint,var(--panel));outline:1px solid var(--green)}
+.learning-tabs button {padding:3px;overflow-wrap:anywhere;font-size:13px}
+.learning-lesson summary {cursor:pointer;font-weight:bold}
+.learning-lesson p,.practice-card,.practice-answer {white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
+.practice-card,.practice-answer {padding:12px;border:1px solid var(--line);border-radius:8px}
+.match-grid {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.match-grid button {display:block;width:100%;overflow-wrap:anywhere}
+.match-grid button:disabled {opacity:.45}
+#moduleJson {min-height:120px;font:13px/1.45 monospace}
+#fields pre {white-space:pre-wrap;overflow-wrap:anywhere}
+nav button {min-width:0;flex:1;max-width:150px;padding-inline:2px}
