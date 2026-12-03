@@ -97,3 +97,36 @@ p.write_text(p.read_text()+r'''
  };
 })();
 ''')
+
+# Keep the original controls and dated records while changing the dashboard entry points.
+change("app.js", "if(view==='calendar')calendarPage();", "if(view==='learning')learningPage();else if(view==='calendar')calendarPage();")
+change("app.js", "['notes','calendar','settings'].includes(value)", "['notes','calendar','settings','learning'].includes(value)")
+change("app.js", "{id:'weekly', label:'Weekly', hint:'Persistent tasks'}", "{id:'weekly', label:'Weekly tasks', hint:'Persistent tasks'}")
+change("app.js", "{id:'daily', label:'Daily', hint:'Every day'}", "{id:'daily', label:'Daily habits', hint:'Every day'}")
+change("app.js", "if(g.timed){showModule(g.id);return;}", "if(g.timed){timeEntry(g.id);return;}")
+change("app.js", "esc(daily.title)", "'Today’s journal'")
+change("app.js", "timeLabel(g.target)+(g.seconds>g.target?", "(g.target?timeLabel(g.target):'Rest day')+(g.target>0&&g.seconds>g.target?")
+change("app.js", "state=api('state');prepareLibraries();", "state=api('state');prepareLibraries();initializeGymTarget();$('#learning').className=['learning','module'].includes(view)?'active':'';")
+change("app.js", "['today','goal','module'].includes(view)", "['today','goal'].includes(view)")
+change("app.js", "if(view==='module'&&moduleBook){showModule(moduleArea,moduleDay);return true;}", "if(view==='module'){if(moduleBook)showModule(moduleArea,moduleDay);else go('learning');return true;}")
+change("method.js", "function editGoal(g){", "function editGoal(g){\n if(g.timed){editMethodTarget(g);return;}")
+change("method.js", "(area?'Reflection and history':'Check-in history')", "(area?'Time history':'Check-in history')")
+change("modules.js", "(moduleBook?'Books':'Today')", "(moduleBook?'Books':'Learning')")
+change("modules.js", "moduleBook?showModule(area,moduleDay):go('today')", "moduleBook?showModule(area,moduleDay):go('learning')")
+change("modules.js", "+(checks||'<p class=\"module-empty\">'+(past?'No activity was recorded on this day.':'Add your '+kind+' tasks in the weekly plan.')+'</p>')", "+checks")
+change("modules.js", "const name=r?.title||('No '+kind+' planned'),time=r?.start?(r.start+(r.end?' – '+r.end:'')):'No scheduled time';", "const name=r?.title||('No '+kind+' planned'),time=r?.start?(r.start+(r.end?' – '+r.end:'')):'';")
+change("modules.js", "moduleWrite(area,null,p);render();", "moduleWrite(area,null,p);if(area==='four-physical')syncWorkoutDay(day,p.week[day]);render();")
+change("app.js", "const pad=$('#dailyBody');", "renderCompletionSummary();\n const pad=$('#dailyBody');")
+change("journal-ui.js", "const choose=x=>", "renderCalendarMode(d,history);\n const choose=x=>")
+change("journal-ui.js", "screen.querySelectorAll('[data-remove]').forEach", "applyCalendarMode(d,history[d],rows);screen.querySelectorAll('[data-remove]').forEach")
+change("index.html", 'id="calendar">Note Calendar</button></nav>', 'id="calendar">Calendar</button><button id="learning">Learning</button></nav>')
+change("index.html", '<script src="enhanced.js"></script>', '<script src="enhanced.js"></script><script src="overview.js"></script><script src="learning.js"></script>')
+for filename in ("overview.js", "learning.js"):
+    (assets / filename).write_text(Path(__file__).with_name(filename).read_text())
+
+change("app.js", "(g.target?timeLabel(g.target):'Rest day')", "(g.target?timeLabel(g.target):g.id===gymArea?'Rest day':'No target')")
+change("method.js", "esc(timeLabel(g.target))+(g.seconds>g.target?", "(g.target?esc(timeLabel(g.target)):'No target')+(g.target>0&&g.seconds>g.target?")
+change("journal-ui.js", "g?.timed&&active?timeLabel(g.seconds)+' / '+timeLabel(g.target)", "g?.timed&&active?timeLabel(g.seconds)+' / '+(g.target?timeLabel(g.target):a===gymArea?'Rest day':'No target')")
+change("journal-ui.js", "const status=(v)=>!active?'Scheduled':v===null?'Not applicable':v>=1?'Complete':past?(v>0?'Partial':'Missed'):'Pending';", "const status=(v)=>!active?'Scheduled':v===null?'Not applicable':v>=1?'Complete':v>0?'Partial':past?'Missed':'Pending';")
+change("journal-ui.js", "v>=1?'Complete':d===state.today?'Pending':v>0?'Partial':'Missed'", "v>=1?'Complete':v>0?'Partial':d===state.today?'Pending':'Missed'")
+change("calendar.js", "esc(timeLabel(n.total))+'</b> / '", "esc(timeLabel(n.total))+' invested</b> / '")
